@@ -61,6 +61,7 @@ public class OnboardingConnectionTests
     {
         string path = Path.Combine(Path.GetTempPath(), $"rb-elevation-btn-{Guid.NewGuid():N}.json");
         Guid id = Guid.NewGuid();
+        Guid invalidId = Guid.NewGuid();
         var remote = new RemoteDevice
         {
             Id = "g9",
@@ -68,26 +69,39 @@ public class OnboardingConnectionTests
             BluetoothAddress = 0x475451786A4B,
             ModelType = RemoteModelType.GoogleG9N9N
         };
-        var draft = new OnboardingElevationDraft(mode, WizardStep.ButtonTest, TargetInputTool.WeChatInput,
-            VoiceTriggerMode.HoldToTalk, "Ctrl+F5", remote);
         try
         {
+            var config = new ConfigService(path);
+            using var manager = new WinRtBluetoothManager();
+            using var sourceWizard = new OnboardingViewModel(config, manager, mode)
+            {
+                SelectedDevice = remote,
+                CurrentStep = mode == WizardMode.DeviceOnly ? 2 : 4
+            };
+            var draft = sourceWizard.CreateElevationDraft();
+            Assert.Equal(WizardStep.ButtonTest, draft.Step);
+            if (mode == WizardMode.DeviceOnly)
+                Assert.Equal(string.Empty, draft.Shortcut);
+
             Assert.True(draft.TrySave(path, id));
             var restored = Assert.IsType<OnboardingElevationDraft>(OnboardingElevationDraft.Consume(path, id));
             Assert.Equal(WizardStep.ButtonTest, restored.Step);
             Assert.Equal(remote.BluetoothAddress, restored.Device?.BluetoothAddress);
 
-            var config = new ConfigService(path);
-            using var manager = new WinRtBluetoothManager();
             using var wizard = new OnboardingViewModel(config, manager, restored.Mode);
             wizard.ResumeAfterElevation(restored);
 
             Assert.Equal(WizardStep.ButtonTest, wizard.CurrentWizardStep);
             Assert.Equal(remote.BluetoothAddress, wizard.SelectedDevice?.BluetoothAddress);
+
+            var missingDeviceDraft = draft with { Device = null };
+            Assert.True(missingDeviceDraft.TrySave(path, invalidId));
+            Assert.Null(OnboardingElevationDraft.Consume(path, invalidId));
         }
         finally
         {
             OnboardingElevationDraft.Delete(path, id);
+            OnboardingElevationDraft.Delete(path, invalidId);
         }
     }
 
@@ -97,9 +111,11 @@ public class OnboardingConnectionTests
         var config = new ConfigService(Path.Combine(Path.GetTempPath(), $"rb-btn-admin-{Guid.NewGuid():N}.json"));
         using var manager = new WinRtBluetoothManager();
         bool isAdmin = false;
+        bool isSupportedHost = true;
         using var wizard = new OnboardingViewModel(config, manager, WizardMode.Full)
         {
-            IsAdministratorCheck = () => isAdmin
+            IsAdministratorCheck = () => isAdmin,
+            IsWudfTapSupportedCheck = () => isSupportedHost
         };
 
         // Not on ButtonTest yet -> hidden.
@@ -109,6 +125,12 @@ public class OnboardingConnectionTests
         wizard.CurrentStep = 4;
         Assert.Equal(WizardStep.ButtonTest, wizard.CurrentWizardStep);
         Assert.True(wizard.ShowButtonTestAdminHint);
+
+        // Unsupported host (e.g. non-x64) -> hidden.
+        isSupportedHost = false;
+        wizard.NotifyAdminStatusChanged();
+        Assert.False(wizard.ShowButtonTestAdminHint);
+        isSupportedHost = true;
 
         // As admin -> hidden.
         isAdmin = true;

@@ -3,6 +3,7 @@
 
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -317,10 +318,15 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     private bool _hasButtonTested = false;
 
     internal Func<bool> IsAdministratorCheck { get; set; } = BluetoothAdapterHelper.IsAdministrator;
+    internal Func<bool> IsWudfTapSupportedCheck { get; set; } =
+        () => OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64;
     internal Action? RestartAsAdministratorRequested { get; set; }
 
     public bool ShowButtonTestAdminHint =>
-        CurrentWizardStep == WizardStep.ButtonTest && !IsAdministratorCheck() && !HasButtonTested;
+        CurrentWizardStep == WizardStep.ButtonTest &&
+        IsWudfTapSupportedCheck() &&
+        !IsAdministratorCheck() &&
+        !HasButtonTested;
 
     internal void NotifyAdminStatusChanged() => OnPropertyChanged(nameof(ShowButtonTestAdminHint));
 
@@ -1157,10 +1163,13 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
 
     internal void ResumeAfterElevation(OnboardingElevationDraft draft)
     {
-        SelectedTool = draft.Tool;
-        TriggerMode = draft.TriggerMode;
-        ShortcutText = draft.Shortcut;
-        SyncShortcutOptionFromText(ShortcutText);
+        if (Mode != WizardMode.DeviceOnly)
+        {
+            SelectedTool = draft.Tool;
+            TriggerMode = draft.TriggerMode;
+            ShortcutText = draft.Shortcut;
+            SyncShortcutOptionFromText(ShortcutText);
+        }
         if (draft.Device is { BluetoothAddress: not 0 } device)
         {
             var candidate = DiscoveredDevices.FirstOrDefault(item => item.BluetoothAddress == device.BluetoothAddress);
@@ -1292,13 +1301,13 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
             if (ok && device.BluetoothAddress != 0 && _bt.IsDeviceReady(device.BluetoothAddress))
             {
                 device.IsConnected = true;
-                IsDeviceConnected = true;
                 device.ContainerId = _bt.GetDeviceContainerId(device.BluetoothAddress);
                 device.ApplyHardwareModelRefinement(_bt.GetDeviceInformation(device.BluetoothAddress));
                 if (device.Mappings == null || device.Mappings.Count == 0)
                 {
                     device.Mappings = RemoteDevice.CreateDefaultMappings(device.ModelType);
                 }
+                IsDeviceConnected = true;
                 NotifyCompletionRemoteAliasChanged();
                 SetConnectionStatus(ConnectionStatusState.ReadyNamed, CompletionRemoteDisplayName);
             }

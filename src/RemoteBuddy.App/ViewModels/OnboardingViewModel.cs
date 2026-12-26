@@ -224,6 +224,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SkipOrdinaryButtonTestCommand))]
+    [NotifyPropertyChangedFor(nameof(ShowButtonTestAdminHint))]
     private int _currentStep = 1;
 
     [ObservableProperty]
@@ -354,7 +355,19 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SkipOrdinaryButtonTestCommand))]
+    [NotifyPropertyChangedFor(nameof(ShowButtonTestAdminHint))]
     private bool _hasButtonTested = false;
+
+    internal Func<bool> IsAdministratorCheck { get; set; } = BluetoothAdapterHelper.IsAdministrator;
+    internal Action? RestartAsAdministratorRequested { get; set; }
+
+    public bool ShowButtonTestAdminHint =>
+        CurrentWizardStep == WizardStep.ButtonTest && !IsAdministratorCheck() && !HasButtonTested;
+
+    internal void NotifyAdminStatusChanged() => OnPropertyChanged(nameof(ShowButtonTestAdminHint));
+
+    [RelayCommand]
+    private void RestartAsAdministratorFromButtonTest() => RestartAsAdministratorRequested?.Invoke();
 
     [ObservableProperty]
     private string _truncationWarningMessage = string.Empty;

@@ -34,9 +34,12 @@ internal sealed record OnboardingElevationDraft(WizardMode Mode, WizardStep Step
         {
             using var stream = File.OpenRead(GetPath(configPath, id));
             var draft = JsonSerializer.Deserialize<OnboardingElevationDraft>(stream);
-            return draft is { Mode: WizardMode.Full or WizardMode.Integration, Step: WizardStep.ImeConfig or WizardStep.TranscriptionVerify } &&
-                InputToolConfig.UsesUsbIp(draft.Tool) && Enum.IsDefined(draft.TriggerMode) &&
-                NativeInputSender.TryParseShortcut(draft.Shortcut, out _, out _)
+            bool validShortcut = draft != null && Enum.IsDefined(draft.TriggerMode) &&
+                NativeInputSender.TryParseShortcut(draft.Shortcut, out _, out _);
+            bool validUsbIpStep = draft is { Mode: WizardMode.Full or WizardMode.Integration, Step: WizardStep.ImeConfig or WizardStep.TranscriptionVerify } &&
+                InputToolConfig.UsesUsbIp(draft.Tool);
+            bool validButtonTestStep = draft is { Mode: WizardMode.Full or WizardMode.DeviceOnly, Step: WizardStep.ButtonTest };
+            return validShortcut && (validUsbIpStep || validButtonTestStep)
                 ? draft
                 : null;
         }

@@ -442,7 +442,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             mode => RequestOpenWizard?.Invoke(mode),
             getUsbKeyboardDriver: () => _usbKeyboardDriver,
             navigate: Navigate);
-        EnvironmentVm = new EnvironmentViewModel(() => IsAdministratorForTest())
+        Platform.Windows.Audio.VirtualAudioAuditor.PreferredDriver = _configService.Current.VirtualAudioDriver;
+        EnvironmentVm = new EnvironmentViewModel(() => IsAdministratorForTest(), _configService)
         {
             UsbKeyboardDriver = _usbKeyboardDriver,
             RestartApplicationAsAdministrator = RestartAsAdministrator,
@@ -2383,8 +2384,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         var driverStatus = Platform.Windows.Audio.VirtualAudioAuditor.AuditCableInputDevice(forceRefresh: true);
         var cableOutputStatus = Platform.Windows.Audio.VirtualAudioAuditor.GetCableOutputStatus();
+        var activeBackend = Platform.Windows.Audio.VirtualAudioAuditor.GetActiveBackend();
         EnvironmentVm.DriverStatus = driverStatus;
         EnvironmentVm.CableOutputStatus = cableOutputStatus;
+        EnvironmentVm.ActiveDriverBackend = activeBackend;
 
         string wudfTapStatus = EnvironmentVm.WudfDevices.Count > 0
             ? string.Join("; ", EnvironmentVm.WudfDevices.Select(d => $"{d.DisplayTitle}: {d.DiagnosticLine}"))
@@ -2429,7 +2432,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             EnabledAppIntegrations: enabledApps,
             ApplicationButtonProfileCount: appProfileCount,
             SettingsSaveFailed: _configService.HasSaveFailure,
-            CustomShortcutUsesUsbIp: cfg.UsesUsbIpCustomShortcut());
+            CustomShortcutUsesUsbIp: cfg.UsesUsbIpCustomShortcut(),
+            VirtualMicrophoneBackend: $"{cfg.VirtualAudioDriver} ({activeBackend})");
     }
 
     public void HandleDeviceRemoval(IntPtr hDevice)

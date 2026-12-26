@@ -81,7 +81,7 @@ public static class VbCableLoopbackProbe
             lock (PlaybackLock) _activeProbe = null;
         }
 
-        AppLogger.Info($"VB-CABLE loopback result: {result}", nameof(VbCableLoopbackProbe));
+        AppLogger.Info($"Virtual audio loopback result ({VirtualAudioAuditor.GetBackendDisplayName(VirtualAudioAuditor.GetActiveBackend())}): {result}", nameof(VbCableLoopbackProbe));
         return result;
     }
 
@@ -159,7 +159,7 @@ public static class VbCableLoopbackProbe
         if (audioError.Task.IsCompletedSuccessfully) throw await audioError.Task.ConfigureAwait(false);
         int bytesCaptured = Volatile.Read(ref captureLength);
         double correlation = FindCorrelation(reference, MemoryMarshal.Cast<byte, short>(captured.AsSpan(0, bytesCaptured)));
-        AppLogger.Debug($"VB-CABLE loopback correlation={correlation:F3}, frames={bytesCaptured / sizeof(short)}",
+        AppLogger.Debug($"Virtual audio loopback correlation={correlation:F3}, frames={bytesCaptured / sizeof(short)}, render='{input.FriendlyName}', capture='{output.FriendlyName}'",
             nameof(VbCableLoopbackProbe));
         return correlation >= MinimumCorrelation ? CableLoopbackResult.Passed : CableLoopbackResult.NoSignal;
     }

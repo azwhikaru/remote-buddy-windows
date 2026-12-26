@@ -988,6 +988,60 @@ public class ConvertersAndViewModelTests
     }
 
     [Fact]
+    public void SteamStreamingMicrophone_UpdatesViewsAndHidesVbCableInstallButtonWhenSelected()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"rb-steam-ui-{Guid.NewGuid():N}.json");
+        var prevDriver = VirtualAudioAuditor.StatusOverride;
+        var prevOutput = VirtualAudioAuditor.CableOutputOverride;
+        var prevBackend = VirtualAudioAuditor.ActiveBackendOverride;
+        var prevPref = VirtualAudioAuditor.PreferredDriver;
+        try
+        {
+            VirtualAudioAuditor.StatusOverride = DriverReadinessStatus.Ready;
+            VirtualAudioAuditor.CableOutputOverride = CableOutputReadiness.Active;
+            VirtualAudioAuditor.ActiveBackendOverride = VirtualAudioBackend.SteamStreamingMicrophone;
+            VirtualAudioAuditor.PreferredDriver = VirtualAudioDriverPreference.Auto;
+
+            var config = new ConfigService(path);
+            using var bt = new DummyBluetoothManager();
+            var envVm = new EnvironmentViewModel(() => true, config);
+            Assert.Equal(VirtualAudioBackend.SteamStreamingMicrophone, envVm.ActiveDriverBackend);
+            Assert.Contains("Steam Streaming Microphone", envVm.StatusDescription);
+
+            using var genVm = new GeneralViewModel(config, bt, () => { }, _ => { });
+            genVm.ObservePermissionDetails(envVm);
+            Assert.True(genVm.PermissionsReady);
+
+            VirtualAudioAuditor.CableOutputOverride = CableOutputReadiness.Disabled;
+            envVm.RefreshStatus();
+            Assert.Contains("Steam Streaming Microphone", envVm.StatusDescription);
+
+            using var onbVm = new OnboardingViewModel(config, bt, WizardMode.Full);
+            Assert.Contains("Steam Streaming Microphone", onbVm.DriverStatusMessage);
+
+            // When Steam is explicitly selected and not installed, hide VB-CABLE install button.
+            VirtualAudioAuditor.StatusOverride = DriverReadinessStatus.NotInstalled;
+            VirtualAudioAuditor.CableOutputOverride = null;
+            VirtualAudioAuditor.ActiveBackendOverride = VirtualAudioBackend.None;
+            envVm.SelectedVirtualAudioDriver = VirtualAudioDriverPreference.SteamStreamingMicrophone;
+            Assert.False(envVm.CanInstallCable);
+            Assert.Contains("Steam Streaming Microphone", envVm.StatusDescription);
+
+            onbVm.RefreshDriverStatus();
+            Assert.False(onbVm.CanInstallCable);
+            Assert.Contains("Steam Streaming Microphone", onbVm.DriverStatusMessage);
+        }
+        finally
+        {
+            VirtualAudioAuditor.StatusOverride = prevDriver;
+            VirtualAudioAuditor.CableOutputOverride = prevOutput;
+            VirtualAudioAuditor.ActiveBackendOverride = prevBackend;
+            VirtualAudioAuditor.PreferredDriver = prevPref;
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void TargetInputTool_OrderAndDisplayNames_MatchExpectedPresets()
     {
         Assert.Equal(

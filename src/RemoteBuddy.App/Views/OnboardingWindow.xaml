@@ -51,6 +51,16 @@
                 
                 <Border Background="{DynamicResource CardBackgroundBrush}" Padding="16" CornerRadius="6" Margin="0,0,0,16">
                     <StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                            <TextBlock Text="{resources:Loc Env_Driver_SelectLabel}" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource PrimaryTextBrush}" FontSize="13" Margin="0,0,10,0"/>
+                            <ComboBox Width="220" VerticalAlignment="Center"
+                                      AutomationProperties.Name="{resources:Loc Env_Driver_SelectLabel}"
+                                      ItemsSource="{Binding VirtualAudioDriverOptions}"
+                                      DisplayMemberPath="Label"
+                                      SelectedValuePath="Value"
+                                      SelectedValue="{Binding SelectedVirtualAudioDriver, Mode=TwoWay}"/>
+                        </StackPanel>
                         <TextBlock Text="{Binding DriverStatusMessage}" FontSize="14" Foreground="{DynamicResource Palette_FFF}" TextWrapping="Wrap" Margin="0,0,0,14"/>
                         <StackPanel Orientation="Horizontal">
                             <Button Foreground="White" Content="{resources:Loc Onboarding_Step2_Refresh}" Margin="0,0,10,0" Padding="14,6" Background="{DynamicResource Palette_007ACC}" Command="{Binding RefreshDriverStatusCommand}"/>

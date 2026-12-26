@@ -788,6 +788,7 @@ public static class ActionFeedbackDisplayModeHelper
 public class AppConfig
 {
     public ColorMode ColorMode { get; set; } = ColorMode.System;
+    public VirtualAudioDriverPreference VirtualAudioDriver { get; set; } = VirtualAudioDriverPreference.Auto;
     public const int DefaultVoiceAutoStopMinutes = 5;
     public static IReadOnlyList<int> VoiceAutoStopOptions { get; } = Array.AsReadOnly(new[] { 3, 5, 10, 15, 30 });
 

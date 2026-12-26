@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using RemoteBuddy.Core.Diagnostics;
 using RemoteBuddy.Core.Localization;
+using RemoteBuddy.Core.Models;
 
 namespace RemoteBuddy.Platform.Windows.Audio;
 
@@ -41,7 +42,7 @@ public static class VbCableInstaller
         DirectoryInfo? work = null;
         try
         {
-            var beforeStatus = VirtualAudioAuditor.AuditCableInputDevice(forceRefresh: true);
+            var beforeStatus = VirtualAudioAuditor.AuditBackendDevice(VirtualAudioBackend.VbCable);
             if (beforeStatus != DriverReadinessStatus.NotInstalled)
                 return AppLocalization.Get("Platform_VbCable_AlreadyPresent");
 
@@ -76,7 +77,7 @@ public static class VbCableInstaller
             }
 
             VirtualAudioAuditor.ResetDeviceCache();
-            var afterStatus = VirtualAudioAuditor.AuditCableInputDevice(forceRefresh: true);
+            var afterStatus = VirtualAudioAuditor.AuditBackendDevice(VirtualAudioBackend.VbCable);
             if (afterStatus == DriverReadinessStatus.Ready)
                 return AppLocalization.Get("Platform_VbCable_InstalledReboot");
             if (afterStatus == DriverReadinessStatus.NotInstalled)

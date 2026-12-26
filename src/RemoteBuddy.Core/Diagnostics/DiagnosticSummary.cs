@@ -45,7 +45,8 @@ public sealed record WindowsDiagnosticSnapshot(
     IReadOnlyList<string>? EnabledAppIntegrations = null,
     int ApplicationButtonProfileCount = 0,
     bool SettingsSaveFailed = false,
-    bool CustomShortcutUsesUsbIp = false)
+    bool CustomShortcutUsesUsbIp = false,
+    string VirtualMicrophoneBackend = "unknown")
 {
     public DateTimeOffset EffectiveGeneratedAt => GeneratedAt ?? DateTimeOffset.UtcNow;
 
@@ -82,6 +83,7 @@ public sealed record WindowsDiagnosticSnapshot(
             $"- 遥控器连接 / Remote Connected: {(RemoteConnected ? $"已连接 (Yes, {ConnectedRemoteCount})" : "未连接 (No)")} [{RemoteModel}]",
             $"- 已配置遥控器 / Saved Remotes: {SavedRemoteCount} (selected={SelectedRemoteId})",
             $"- 虚拟麦克风驱动 / Virtual Mic Driver: {VirtualMicrophoneStatus} (CABLE Output: {CableOutputStatus})",
+            $"- 虚拟麦克风通道 / Virtual Mic Backend: {VirtualMicrophoneBackend}",
             $"- 驱动宿主拦截 / WUDFHost Driver-Host Tap: {WudfTapStatus}",
             $"- USB/IP 虚拟键盘 / USB/IP Virtual Keyboard: {UsbKeyboardStatus} (voice={VoiceUsesUsbIp}, customShortcut={CustomShortcutUsesUsbIp})",
             string.Empty,

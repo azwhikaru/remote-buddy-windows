@@ -32,33 +32,6 @@ public class ConfigServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(VirtualAudioDriverPreference.Auto)]
-    [InlineData(VirtualAudioDriverPreference.VbCable)]
-    [InlineData(VirtualAudioDriverPreference.SteamStreamingMicrophone)]
-    public void VirtualAudioDriverDefaultsToAutoAndPersistsWithoutBumpingVersion(VirtualAudioDriverPreference selected)
-    {
-        string file = Path.Combine(Path.GetTempPath(), $"remote-buddy-va-driver-{Guid.NewGuid():N}.json");
-        try
-        {
-            File.WriteAllText(file, "{}");
-            var config = new ConfigService(file);
-            Assert.Equal(VirtualAudioDriverPreference.Auto, config.Current.VirtualAudioDriver);
-            Assert.Equal(AppConfig.CurrentVersion, config.Current.Version);
-
-            config.Update(value => value.VirtualAudioDriver = selected);
-
-            Assert.Equal(selected, new ConfigService(file).Current.VirtualAudioDriver);
-            Assert.Equal(selected, ConfigService.ReadVirtualAudioDriverSetting(file));
-            Assert.Equal(2, new ConfigService(file).Current.Version);
-        }
-        finally
-        {
-            File.Delete(file);
-            File.Delete(file + ".bak");
-        }
-    }
-
-    [Theory]
     [InlineData(ColorMode.System, true, true)]
     [InlineData(ColorMode.System, false, false)]
     [InlineData(ColorMode.Light, false, true)]

@@ -168,63 +168,6 @@ public class ConfigService
         return AppLocalization.SystemCode;
     }
 
-    public static VirtualAudioDriverPreference ReadVirtualAudioDriverSetting(string? customPath = null)
-    {
-        string configPath;
-        if (!string.IsNullOrEmpty(customPath))
-        {
-            configPath = customPath;
-        }
-        else
-        {
-            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            configPath = Path.Combine(appData, "RemoteBuddy", "config.json");
-        }
-
-        foreach (string candidate in new[] { configPath, configPath + ".bak" })
-        {
-            try
-            {
-                if (!File.Exists(candidate)) continue;
-                string json = File.ReadAllText(candidate);
-                if (string.IsNullOrWhiteSpace(json)) continue;
-
-                using var doc = JsonDocument.Parse(json);
-                if (doc.RootElement.ValueKind != JsonValueKind.Object) continue;
-
-                foreach (var prop in doc.RootElement.EnumerateObject())
-                {
-                    if (!string.Equals(prop.Name, nameof(AppConfig.VirtualAudioDriver), StringComparison.OrdinalIgnoreCase))
-                        continue;
-
-                    if (prop.Value.ValueKind == JsonValueKind.String &&
-                        Enum.TryParse<VirtualAudioDriverPreference>(prop.Value.GetString(), ignoreCase: true, out var parsedString) &&
-                        Enum.IsDefined(parsedString))
-                    {
-                        return parsedString;
-                    }
-
-                    if (prop.Value.ValueKind == JsonValueKind.Number &&
-                        prop.Value.TryGetInt32(out int numericValue) &&
-                        Enum.IsDefined(typeof(VirtualAudioDriverPreference), numericValue))
-                    {
-                        return (VirtualAudioDriverPreference)numericValue;
-                    }
-                }
-
-                // Primary config is valid JSON without a valid VirtualAudioDriver field; use Auto
-                // rather than falling back to a potentially stale .bak file.
-                return VirtualAudioDriverPreference.Auto;
-            }
-            catch
-            {
-                // Ignore read/parse errors and fall back to .bak or Auto.
-            }
-        }
-
-        return VirtualAudioDriverPreference.Auto;
-    }
-
     public AppConfig Load()
     {
         AppConfig config;
@@ -481,7 +424,6 @@ public class ConfigService
 
                 parsed.Language = AppLocalization.NormalizeLanguageCode(parsed.Language);
                 if (!Enum.IsDefined(parsed.ColorMode)) parsed.ColorMode = ColorMode.System;
-                if (!Enum.IsDefined(parsed.VirtualAudioDriver)) parsed.VirtualAudioDriver = VirtualAudioDriverPreference.Auto;
                 parsed.InputTool ??= new();
                 parsed.CatalogAppIntegrations = CustomApplicationIntegrationPolicy.SanitizeCatalog(parsed.CatalogAppIntegrations);
                 parsed.CustomAppIntegrations = CustomApplicationIntegrationPolicy.Sanitize(parsed.CustomAppIntegrations);
@@ -976,7 +918,6 @@ public class ConfigService
             Version = source.Version,
             Language = source.Language,
             ColorMode = source.ColorMode,
-            VirtualAudioDriver = source.VirtualAudioDriver,
             LaunchAtStartup = source.LaunchAtStartup,
             MinimizeToTrayOnClose = source.MinimizeToTrayOnClose,
             ReceiveUpdateNotifications = source.ReceiveUpdateNotifications,

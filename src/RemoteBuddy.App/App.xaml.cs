@@ -173,7 +173,6 @@ public partial class App : Application
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
         SessionEnding += OnSessionEnding;
 
-        RemoteBuddy.Platform.Windows.Audio.VirtualAudioAuditor.PreferredDriver = ConfigService.ReadVirtualAudioDriverSetting();
         RemoteBuddy.Platform.Windows.Audio.VirtualAudioAuditor.PrewarmEndpointCache();
         _configService = new ConfigService();
         AppLocalization.SetLanguage(_configService.Current.Language);

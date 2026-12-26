@@ -246,67 +246,25 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     private CableOutputReadiness _cableOutputStatus = CableOutputReadiness.Unknown;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(DriverStatusMessage))]
-    private VirtualAudioBackend _activeDriverBackend = VirtualAudioAuditor.GetActiveBackend();
-
-    private VirtualAudioDriverPreference _selectedVirtualAudioDriver;
-    public VirtualAudioDriverPreference SelectedVirtualAudioDriver
-    {
-        get => _selectedVirtualAudioDriver;
-        set
-        {
-            if (_selectedVirtualAudioDriver == value) return;
-            _selectedVirtualAudioDriver = value;
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(CanInstallCable));
-            InstallCableCommand.NotifyCanExecuteChanged();
-            _config.Update(cfg => cfg.VirtualAudioDriver = value);
-            VirtualAudioAuditor.PreferredDriver = value;
-            RefreshDriverStatus();
-        }
-    }
-
-    public IReadOnlyList<VirtualAudioDriverOption> VirtualAudioDriverOptions => VirtualAudioDriverOptionsFactory.Build();
-
-    [ObservableProperty]
     private string _cableInstallMessage = string.Empty;
 
     [ObservableProperty]
     private string _cableLoopbackMessage = string.Empty;
 
-    public bool CanInstallCable =>
-        DriverStatus == DriverReadinessStatus.NotInstalled &&
-        SelectedVirtualAudioDriver != VirtualAudioDriverPreference.SteamStreamingMicrophone;
+    public bool CanInstallCable => DriverStatus == DriverReadinessStatus.NotInstalled;
 
-    private bool UseSteamCopy =>
-        ActiveDriverBackend == VirtualAudioBackend.SteamStreamingMicrophone ||
-        SelectedVirtualAudioDriver == VirtualAudioDriverPreference.SteamStreamingMicrophone;
-
-    public string DriverStatusMessage => UseSteamCopy
-        ? DriverStatus switch
-        {
-            DriverReadinessStatus.Ready when CableOutputStatus == CableOutputReadiness.Disabled =>
-                AppLocalization.Get("Onboarding_Driver_Steam_OutputDisabled"),
-            DriverReadinessStatus.Ready when CableOutputStatus == CableOutputReadiness.Missing =>
-                AppLocalization.Get("Onboarding_Driver_Steam_OutputMissing"),
-            DriverReadinessStatus.Ready => AppLocalization.Get("Onboarding_Driver_Steam_Ready"),
-            DriverReadinessStatus.NotInstalled => AppLocalization.Get("Onboarding_Driver_Steam_NotInstalled"),
-            DriverReadinessStatus.Disabled => AppLocalization.Get("Onboarding_Driver_Steam_Disabled"),
-            DriverReadinessStatus.RebootRequired => AppLocalization.Get("Onboarding_Driver_RebootRequired"),
-            _ => AppLocalization.Get("Onboarding_Driver_Error")
-        }
-        : DriverStatus switch
-        {
-            DriverReadinessStatus.Ready when CableOutputStatus == CableOutputReadiness.Disabled =>
-                AppLocalization.Get("Onboarding_Driver_OutputDisabled"),
-            DriverReadinessStatus.Ready when CableOutputStatus == CableOutputReadiness.Missing =>
-                AppLocalization.Get("Onboarding_Driver_OutputMissing"),
-            DriverReadinessStatus.Ready => AppLocalization.Get("Onboarding_Driver_Ready"),
-            DriverReadinessStatus.NotInstalled => AppLocalization.Get("Onboarding_Driver_NotInstalled"),
-            DriverReadinessStatus.Disabled => AppLocalization.Get("Onboarding_Driver_Disabled"),
-            DriverReadinessStatus.RebootRequired => AppLocalization.Get("Onboarding_Driver_RebootRequired"),
-            _ => AppLocalization.Get("Onboarding_Driver_Error")
-        };
+    public string DriverStatusMessage => DriverStatus switch
+    {
+        DriverReadinessStatus.Ready when CableOutputStatus == CableOutputReadiness.Disabled =>
+            AppLocalization.Get("Onboarding_Driver_OutputDisabled"),
+        DriverReadinessStatus.Ready when CableOutputStatus == CableOutputReadiness.Missing =>
+            AppLocalization.Get("Onboarding_Driver_OutputMissing"),
+        DriverReadinessStatus.Ready => AppLocalization.Get("Onboarding_Driver_Ready"),
+        DriverReadinessStatus.NotInstalled => AppLocalization.Get("Onboarding_Driver_NotInstalled"),
+        DriverReadinessStatus.Disabled => AppLocalization.Get("Onboarding_Driver_Disabled"),
+        DriverReadinessStatus.RebootRequired => AppLocalization.Get("Onboarding_Driver_RebootRequired"),
+        _ => AppLocalization.Get("Onboarding_Driver_Error")
+    };
 
     private enum ConnectionStatusState
     {
@@ -860,8 +818,6 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
         _config = config;
         _bt = bt;
         Mode = mode;
-        _selectedVirtualAudioDriver = _config.Current.VirtualAudioDriver;
-        VirtualAudioAuditor.PreferredDriver = _selectedVirtualAudioDriver;
 
         if (Mode == WizardMode.DeviceOnly)
         {
@@ -1133,8 +1089,6 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(AppLanguage));
         OnPropertyChanged(nameof(WindowTitle));
-        OnPropertyChanged(nameof(VirtualAudioDriverOptions));
-        OnPropertyChanged(nameof(SelectedVirtualAudioDriver));
         OnPropertyChanged(nameof(DriverStatusMessage));
         OnPropertyChanged(nameof(VoiceVerificationReadiness));
         OnPropertyChanged(nameof(InputToolSetupInstructions));
@@ -1264,19 +1218,10 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public void RefreshDriverStatus()
     {
-        if (_selectedVirtualAudioDriver != _config.Current.VirtualAudioDriver)
-        {
-            _selectedVirtualAudioDriver = _config.Current.VirtualAudioDriver;
-            OnPropertyChanged(nameof(SelectedVirtualAudioDriver));
-            OnPropertyChanged(nameof(CanInstallCable));
-            InstallCableCommand.NotifyCanExecuteChanged();
-        }
-
         TestCableLoopbackCommand.Cancel();
         CableLoopbackMessage = string.Empty;
         DriverStatus = VirtualAudioAuditor.AuditCableInputDevice(forceRefresh: true);
         CableOutputStatus = VirtualAudioAuditor.GetCableOutputStatus();
-        ActiveDriverBackend = VirtualAudioAuditor.GetActiveBackend();
         OnPropertyChanged(nameof(DriverStatusMessage));
         OnPropertyChanged(nameof(VoiceVerificationReadiness));
     }
@@ -1287,19 +1232,18 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanTestCableLoopback))]
     private async Task TestCableLoopbackAsync(CancellationToken cancellationToken)
     {
-        bool steam = UseSteamCopy;
-        CableLoopbackMessage = AppLocalization.Get(steam ? "Onboarding_Loopback_Steam_Running" : "Onboarding_Loopback_Running");
+        CableLoopbackMessage = AppLocalization.Get("Onboarding_Loopback_Running");
         try
         {
             var result = await VbCableLoopbackProbe.RunAsync(cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             CableLoopbackMessage = result switch
             {
-                CableLoopbackResult.Passed => AppLocalization.Get(steam ? "Onboarding_Loopback_Steam_Passed" : "Onboarding_Loopback_Passed"),
-                CableLoopbackResult.NoSignal => AppLocalization.Get(steam ? "Onboarding_Loopback_Steam_NoSignal" : "Onboarding_Loopback_NoSignal"),
-                CableLoopbackResult.EndpointUnavailable => AppLocalization.Get(steam ? "Onboarding_Loopback_Steam_Unavailable" : "Onboarding_Loopback_Unavailable"),
+                CableLoopbackResult.Passed => AppLocalization.Get("Onboarding_Loopback_Passed"),
+                CableLoopbackResult.NoSignal => AppLocalization.Get("Onboarding_Loopback_NoSignal"),
+                CableLoopbackResult.EndpointUnavailable => AppLocalization.Get("Onboarding_Loopback_Unavailable"),
                 CableLoopbackResult.VoiceBusy => AppLocalization.Get("Onboarding_Loopback_VoiceBusy"),
-                _ => AppLocalization.Get(steam ? "Onboarding_Loopback_Steam_Failed" : "Onboarding_Loopback_Failed")
+                _ => AppLocalization.Get("Onboarding_Loopback_Failed")
             };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }

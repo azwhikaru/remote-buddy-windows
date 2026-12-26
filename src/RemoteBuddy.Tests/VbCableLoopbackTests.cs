@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 using NAudio.CoreAudioApi;
-using RemoteBuddy.Core.Models;
 using RemoteBuddy.Platform.Windows.Audio;
 using Xunit;
 
@@ -147,85 +146,5 @@ public class VbCableLoopbackTests
         {
             VbCableLoopbackProbe.EndVoicePlayback();
         }
-    }
-
-    [Theory]
-    [InlineData("扬声器 (Steam Streaming Microphone)", "麦克风 (Steam Streaming Microphone)")]
-    [InlineData("Speakers (Steam Streaming Microphone)", "Microphone (Steam Streaming Microphone)")]
-    public void EndpointResolution_PairsSteamStreamingMicrophoneIgnoringSpeakers(string renderName, string captureName)
-    {
-        var rootContainer = Guid.Parse("00000000-0000-0000-ffff-ffffffffffff");
-        VirtualAudioAuditor.CableEndpoint[] renders =
-        [
-            new("steam-spk-r", "Steam Streaming Speakers", rootContainer, DeviceState.Active, "扬声器 (Steam Streaming Speakers)"),
-            new("steam-mic-r", "Steam Streaming Microphone", rootContainer, DeviceState.Active, renderName)
-        ];
-        VirtualAudioAuditor.CableEndpoint[] captures =
-        [
-            new("steam-spk-c", "Steam Streaming Speakers", rootContainer, DeviceState.Disabled, "内部 AUX 插座 (Steam Streaming Speakers)"),
-            new("steam-mic-c", "Steam Streaming Microphone", rootContainer, DeviceState.Active, captureName)
-        ];
-
-        Assert.Equal(VirtualAudioBackend.None, VirtualAudioAuditor.IdentifyBackend("Steam Streaming Speakers"));
-        Assert.Equal(VirtualAudioBackend.SteamStreamingMicrophone, VirtualAudioAuditor.IdentifyBackend("Steam Streaming Microphone"));
-
-        var selected = VirtualAudioAuditor.SelectPreferredEndpoints(renders, captures, VirtualAudioDriverPreference.Auto);
-        Assert.Equal(VirtualAudioBackend.SteamStreamingMicrophone, selected.Backend);
-        Assert.Equal("steam-mic-r", selected.Input?.Id);
-        Assert.Equal("steam-mic-c", selected.Output?.Id);
-    }
-
-    [Fact]
-    public void EndpointResolution_CoexistencePreferenceMatrix()
-    {
-        var rootContainer = Guid.Parse("00000000-0000-0000-ffff-ffffffffffff");
-        var vbRender = new VirtualAudioAuditor.CableEndpoint("vb-r", "VB-Audio Virtual Cable", rootContainer, DeviceState.Active, "CABLE Input (VB-Audio Virtual Cable)");
-        var vbCapture = new VirtualAudioAuditor.CableEndpoint("vb-c", "VB-Audio Virtual Cable", rootContainer, DeviceState.Active, "CABLE Output (VB-Audio Virtual Cable)");
-        var steamRender = new VirtualAudioAuditor.CableEndpoint("st-r", "Steam Streaming Microphone", rootContainer, DeviceState.Active, "Speakers (Steam Streaming Microphone)");
-        var steamCapture = new VirtualAudioAuditor.CableEndpoint("st-c", "Steam Streaming Microphone", rootContainer, DeviceState.Active, "Microphone (Steam Streaming Microphone)");
-
-        // Auto prefers complete VB-CABLE when both are active.
-        var autoBoth = VirtualAudioAuditor.SelectPreferredEndpoints([vbRender, steamRender], [vbCapture, steamCapture], VirtualAudioDriverPreference.Auto);
-        Assert.Equal(VirtualAudioBackend.VbCable, autoBoth.Backend);
-        Assert.Equal("vb-r", autoBoth.Input?.Id);
-        Assert.Equal("vb-c", autoBoth.Output?.Id);
-
-        // Auto falls back to Steam when VB-CABLE is absent, disabled, or has a disabled capture endpoint.
-        var autoVbAbsent = VirtualAudioAuditor.SelectPreferredEndpoints([steamRender], [steamCapture], VirtualAudioDriverPreference.Auto);
-        Assert.Equal(VirtualAudioBackend.SteamStreamingMicrophone, autoVbAbsent.Backend);
-        Assert.Equal("st-r", autoVbAbsent.Input?.Id);
-
-        var autoVbDisabled = VirtualAudioAuditor.SelectPreferredEndpoints([vbRender with { State = DeviceState.Disabled }, steamRender], [vbCapture, steamCapture], VirtualAudioDriverPreference.Auto);
-        Assert.Equal(VirtualAudioBackend.SteamStreamingMicrophone, autoVbDisabled.Backend);
-
-        var autoVbOutputDisabled = VirtualAudioAuditor.SelectPreferredEndpoints([vbRender, steamRender], [vbCapture with { State = DeviceState.Disabled }, steamCapture], VirtualAudioDriverPreference.Auto);
-        Assert.Equal(VirtualAudioBackend.SteamStreamingMicrophone, autoVbOutputDisabled.Backend);
-
-        // Explicit VbCable selects VB-CABLE only.
-        var explicitVbMissing = VirtualAudioAuditor.SelectPreferredEndpoints([steamRender], [steamCapture], VirtualAudioDriverPreference.VbCable);
-        Assert.Equal(VirtualAudioBackend.None, explicitVbMissing.Backend);
-        Assert.Null(explicitVbMissing.Input);
-        Assert.Equal(DriverReadinessStatus.NotInstalled, explicitVbMissing.UnavailableStatus);
-
-        // Explicit Steam selects Steam even when VB-CABLE is active.
-        var explicitSteam = VirtualAudioAuditor.SelectPreferredEndpoints([vbRender, steamRender], [vbCapture, steamCapture], VirtualAudioDriverPreference.SteamStreamingMicrophone);
-        Assert.Equal(VirtualAudioBackend.SteamStreamingMicrophone, explicitSteam.Backend);
-        Assert.Equal("st-r", explicitSteam.Input?.Id);
-        Assert.Equal("st-c", explicitSteam.Output?.Id);
-
-        // Cross-adapter isolation: VB-CABLE render and Steam capture sharing root ContainerId never pair.
-        var crossAdapter = VirtualAudioAuditor.SelectPreferredEndpoints([vbRender], [steamCapture], VirtualAudioDriverPreference.Auto);
-        Assert.Equal(VirtualAudioBackend.VbCable, crossAdapter.Backend);
-        Assert.Equal("vb-r", crossAdapter.Input?.Id);
-        Assert.Null(crossAdapter.Output);
-
-        // When only a disabled Steam Streaming Microphone exists under Auto, report Steam as Disabled.
-        var disabledSteamOnly = VirtualAudioAuditor.SelectPreferredEndpoints(
-            [steamRender with { State = DeviceState.Disabled }],
-            [steamCapture],
-            VirtualAudioDriverPreference.Auto);
-        Assert.Equal(VirtualAudioBackend.SteamStreamingMicrophone, disabledSteamOnly.Backend);
-        Assert.Null(disabledSteamOnly.Input);
-        Assert.Equal(DriverReadinessStatus.Disabled, disabledSteamOnly.UnavailableStatus);
     }
 }

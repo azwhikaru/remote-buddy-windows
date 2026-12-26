@@ -945,25 +945,9 @@ public partial class IntegrationsViewModel : ObservableObject, IDisposable
     }
 }
 
-public sealed record VirtualAudioDriverOption(VirtualAudioDriverPreference Value, string Label)
-{
-    public override string ToString() => Label;
-}
-
-internal static class VirtualAudioDriverOptionsFactory
-{
-    public static IReadOnlyList<VirtualAudioDriverOption> Build() =>
-    [
-        new(VirtualAudioDriverPreference.Auto, AppLocalization.Get("Env_Driver_Option_Auto")),
-        new(VirtualAudioDriverPreference.VbCable, AppLocalization.Get("Env_Driver_Option_VbCable")),
-        new(VirtualAudioDriverPreference.SteamStreamingMicrophone, AppLocalization.Get("Env_Driver_Option_Steam"))
-    ];
-}
-
 public partial class EnvironmentViewModel : ObservableObject
 {
     public UsbKeyboardDriverViewModel? UsbKeyboardDriver { get; init; }
-    private readonly ConfigService? _config;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DriverStatusBadgeText))]
@@ -983,41 +967,12 @@ public partial class EnvironmentViewModel : ObservableObject
     private CableOutputReadiness _cableOutputStatus = CableOutputReadiness.Unknown;
 
     [ObservableProperty]
-    private VirtualAudioBackend _activeDriverBackend = VirtualAudioAuditor.GetActiveBackend();
-
-    private VirtualAudioDriverPreference _selectedVirtualAudioDriver;
-    public VirtualAudioDriverPreference SelectedVirtualAudioDriver
-    {
-        get => _selectedVirtualAudioDriver;
-        set
-        {
-            if (_selectedVirtualAudioDriver == value) return;
-            _selectedVirtualAudioDriver = value;
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(CanInstallCable));
-            OnPropertyChanged(nameof(ShowCableActionSection));
-            InstallCableCommand.NotifyCanExecuteChanged();
-            _config?.Update(cfg => cfg.VirtualAudioDriver = value);
-            VirtualAudioAuditor.PreferredDriver = value;
-            RefreshStatus();
-        }
-    }
-
-    public IReadOnlyList<VirtualAudioDriverOption> VirtualAudioDriverOptions => VirtualAudioDriverOptionsFactory.Build();
-
-    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowCableActionSection))]
     private string _cableInstallMessage = string.Empty;
 
-    public bool CanInstallCable =>
-        DriverStatus == DriverReadinessStatus.NotInstalled &&
-        SelectedVirtualAudioDriver != VirtualAudioDriverPreference.SteamStreamingMicrophone;
+    public bool CanInstallCable => DriverStatus == DriverReadinessStatus.NotInstalled;
 
     public bool ShowCableActionSection => CanInstallCable || !string.IsNullOrWhiteSpace(CableInstallMessage);
-
-    private bool UseSteamCopy =>
-        ActiveDriverBackend == VirtualAudioBackend.SteamStreamingMicrophone ||
-        SelectedVirtualAudioDriver == VirtualAudioDriverPreference.SteamStreamingMicrophone;
 
     [RelayCommand(CanExecute = nameof(CanInstallCable))]
     private async Task InstallCableAsync()
@@ -1079,17 +1034,13 @@ public partial class EnvironmentViewModel : ObservableObject
     private string _statusDescription = string.Empty;
 
     public EnvironmentViewModel()
-        : this(BluetoothAdapterHelper.IsAdministrator, config: null)
+        : this(BluetoothAdapterHelper.IsAdministrator)
     {
     }
 
-    internal EnvironmentViewModel(Func<bool> isAdministrator, ConfigService? config = null)
+    internal EnvironmentViewModel(Func<bool> isAdministrator)
     {
         _isAdministrator = isAdministrator;
-        _config = config;
-        _selectedVirtualAudioDriver = config?.Current.VirtualAudioDriver ?? VirtualAudioAuditor.PreferredDriver;
-        if (config != null)
-            VirtualAudioAuditor.PreferredDriver = _selectedVirtualAudioDriver;
         RefreshStatus();
     }
 
@@ -1132,22 +1083,12 @@ public partial class EnvironmentViewModel : ObservableObject
 
     public void RefreshStatus()
     {
-        if (_config != null && _selectedVirtualAudioDriver != _config.Current.VirtualAudioDriver)
-        {
-            _selectedVirtualAudioDriver = _config.Current.VirtualAudioDriver;
-            OnPropertyChanged(nameof(SelectedVirtualAudioDriver));
-            OnPropertyChanged(nameof(CanInstallCable));
-            OnPropertyChanged(nameof(ShowCableActionSection));
-            InstallCableCommand.NotifyCanExecuteChanged();
-        }
-
         // Auditing activates every audio endpoint, which costs seconds on some machines.
         // Render the last known state now and refresh it off the UI thread.
-        if (VirtualAudioAuditor.TryGetCachedStatus(out DriverReadinessStatus cachedStatus, out CableOutputReadiness cachedOutput, out VirtualAudioBackend cachedBackend))
+        if (VirtualAudioAuditor.TryGetCachedStatus(out DriverReadinessStatus cachedStatus, out CableOutputReadiness cachedOutput))
         {
             DriverStatus = cachedStatus;
             CableOutputStatus = cachedOutput;
-            ActiveDriverBackend = cachedBackend;
         }
 
         ApplyDriverStatus();
@@ -1158,13 +1099,12 @@ public partial class EnvironmentViewModel : ObservableObject
         _ = Task.Run(() =>
         {
             VirtualAudioAuditor.AuditCableInputDevice(forceRefresh: true);
-            VirtualAudioAuditor.TryGetCachedStatus(out var status, out var outputStatus, out var backend);
+            VirtualAudioAuditor.TryGetCachedStatus(out var status, out var outputStatus);
             RunOnUiThread(() =>
             {
                 _isRefreshingDriverStatus = false;
                 DriverStatus = status;
                 CableOutputStatus = outputStatus;
-                ActiveDriverBackend = backend;
                 ApplyDriverStatus();
             });
         });
@@ -1179,33 +1119,18 @@ public partial class EnvironmentViewModel : ObservableObject
 
     private void ApplyDriverStatus()
     {
-        StatusDescription = UseSteamCopy
-            ? DriverStatus switch
-            {
-                DriverReadinessStatus.Ready when CableOutputStatus == CableOutputReadiness.Disabled =>
-                    AppLocalization.Get("Env_Driver_Desc_Steam_OutputDisabled"),
-                DriverReadinessStatus.Ready when CableOutputStatus == CableOutputReadiness.Missing =>
-                    AppLocalization.Get("Env_Driver_Desc_Steam_OutputMissing"),
-                DriverReadinessStatus.Ready => AppLocalization.Get("Env_Driver_Desc_Steam_Ready"),
-                DriverReadinessStatus.NotInstalled => AppLocalization.Get("Env_Driver_Desc_Steam_NotInstalled"),
-                DriverReadinessStatus.Disabled => AppLocalization.Get("Env_Driver_Desc_Steam_Disabled"),
-                DriverReadinessStatus.RebootRequired => AppLocalization.Get("Env_Driver_Desc_RebootRequired"),
-                _ => AppLocalization.Get("Env_Driver_Desc_Error")
-            }
-            : DriverStatus switch
-            {
-                DriverReadinessStatus.Ready when CableOutputStatus == CableOutputReadiness.Disabled =>
-                    AppLocalization.Get("Env_Driver_Desc_OutputDisabled"),
-                DriverReadinessStatus.Ready when CableOutputStatus == CableOutputReadiness.Missing =>
-                    AppLocalization.Get("Env_Driver_Desc_OutputMissing"),
-                DriverReadinessStatus.Ready => AppLocalization.Get("Env_Driver_Desc_Ready"),
-                DriverReadinessStatus.NotInstalled => AppLocalization.Get("Env_Driver_Desc_NotInstalled"),
-                DriverReadinessStatus.Disabled => AppLocalization.Get("Env_Driver_Desc_Disabled"),
-                DriverReadinessStatus.RebootRequired => AppLocalization.Get("Env_Driver_Desc_RebootRequired"),
-                _ => AppLocalization.Get("Env_Driver_Desc_Error")
-            };
-        OnPropertyChanged(nameof(VirtualAudioDriverOptions));
-        OnPropertyChanged(nameof(SelectedVirtualAudioDriver));
+        StatusDescription = DriverStatus switch
+        {
+            DriverReadinessStatus.Ready when CableOutputStatus == CableOutputReadiness.Disabled =>
+                AppLocalization.Get("Env_Driver_Desc_OutputDisabled"),
+            DriverReadinessStatus.Ready when CableOutputStatus == CableOutputReadiness.Missing =>
+                AppLocalization.Get("Env_Driver_Desc_OutputMissing"),
+            DriverReadinessStatus.Ready => AppLocalization.Get("Env_Driver_Desc_Ready"),
+            DriverReadinessStatus.NotInstalled => AppLocalization.Get("Env_Driver_Desc_NotInstalled"),
+            DriverReadinessStatus.Disabled => AppLocalization.Get("Env_Driver_Desc_Disabled"),
+            DriverReadinessStatus.RebootRequired => AppLocalization.Get("Env_Driver_Desc_RebootRequired"),
+            _ => AppLocalization.Get("Env_Driver_Desc_Error")
+        };
         OnPropertyChanged(nameof(DriverStatusBadgeText));
         OnPropertyChanged(nameof(IsAdministrator));
         OnPropertyChanged(nameof(AdminStatusBadgeText));
@@ -1518,10 +1443,6 @@ public partial class GeneralViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(PermissionsSummary))]
     private CableOutputReadiness _cableOutputStatus = VirtualAudioAuditor.GetCableOutputStatus();
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PermissionsSummary))]
-    private VirtualAudioBackend _activeDriverBackend = VirtualAudioAuditor.GetActiveBackend();
-
     private EnvironmentViewModel? _permissionDetails;
 
     internal void ObservePermissionDetails(EnvironmentViewModel details)
@@ -1529,7 +1450,6 @@ public partial class GeneralViewModel : ObservableObject, IDisposable
         _permissionDetails = details;
         DriverStatus = details.DriverStatus;
         CableOutputStatus = details.CableOutputStatus;
-        ActiveDriverBackend = details.ActiveDriverBackend;
         details.PropertyChanged += OnPermissionDetailsChanged;
         if (details.UsbKeyboardDriver is { } keyboard)
             keyboard.PropertyChanged += OnPermissionDetailsChanged;
@@ -1542,8 +1462,6 @@ public partial class GeneralViewModel : ObservableObject, IDisposable
         {
             if (args.PropertyName == nameof(EnvironmentViewModel.DriverStatus)) DriverStatus = details.DriverStatus;
             if (args.PropertyName == nameof(EnvironmentViewModel.CableOutputStatus)) CableOutputStatus = details.CableOutputStatus;
-            if (args.PropertyName == nameof(EnvironmentViewModel.ActiveDriverBackend)) ActiveDriverBackend = details.ActiveDriverBackend;
-            if (args.PropertyName == nameof(EnvironmentViewModel.SelectedVirtualAudioDriver)) OnPropertyChanged(nameof(PermissionsSummary));
         }
 
         if (args.PropertyName is nameof(EnvironmentViewModel.IsAdministrator)
@@ -1609,33 +1527,17 @@ public partial class GeneralViewModel : ObservableObject, IDisposable
         }
     }
 
-    private bool UseSteamAudioCopy =>
-        ActiveDriverBackend == VirtualAudioBackend.SteamStreamingMicrophone ||
-        (_permissionDetails?.SelectedVirtualAudioDriver == VirtualAudioDriverPreference.SteamStreamingMicrophone);
-
-    private string AudioPermissionsSummary => UseSteamAudioCopy
-        ? DriverStatus switch
-        {
-            DriverReadinessStatus.Ready when CableOutputStatus == CableOutputReadiness.Disabled =>
-                AppLocalization.Get("General_Perm_AudioSteamDisabledOutput"),
-            DriverReadinessStatus.Ready when CableOutputStatus == CableOutputReadiness.Missing =>
-                AppLocalization.Get("General_Perm_AudioSteamMissingOutput"),
-            DriverReadinessStatus.Ready => AppLocalization.Get("General_Perm_AudioSteamReady"),
-            DriverReadinessStatus.Disabled => AppLocalization.Get("General_Perm_AudioSteamDisabled"),
-            DriverReadinessStatus.RebootRequired => AppLocalization.Get("General_Perm_AudioReboot"),
-            _ => AppLocalization.Get("General_Perm_AudioSteamMissing")
-        }
-        : DriverStatus switch
-        {
-            DriverReadinessStatus.Ready when CableOutputStatus == CableOutputReadiness.Disabled =>
-                AppLocalization.Get("General_Perm_AudioDisabledOutput"),
-            DriverReadinessStatus.Ready when CableOutputStatus == CableOutputReadiness.Missing =>
-                AppLocalization.Get("General_Perm_AudioMissingOutput"),
-            DriverReadinessStatus.Ready => AppLocalization.Get("General_Perm_AudioReady"),
-            DriverReadinessStatus.Disabled => AppLocalization.Get("General_Perm_AudioDisabled"),
-            DriverReadinessStatus.RebootRequired => AppLocalization.Get("General_Perm_AudioReboot"),
-            _ => AppLocalization.Get("General_Perm_AudioMissing")
-        };
+    private string AudioPermissionsSummary => DriverStatus switch
+    {
+        DriverReadinessStatus.Ready when CableOutputStatus == CableOutputReadiness.Disabled =>
+            AppLocalization.Get("General_Perm_AudioDisabledOutput"),
+        DriverReadinessStatus.Ready when CableOutputStatus == CableOutputReadiness.Missing =>
+            AppLocalization.Get("General_Perm_AudioMissingOutput"),
+        DriverReadinessStatus.Ready => AppLocalization.Get("General_Perm_AudioReady"),
+        DriverReadinessStatus.Disabled => AppLocalization.Get("General_Perm_AudioDisabled"),
+        DriverReadinessStatus.RebootRequired => AppLocalization.Get("General_Perm_AudioReboot"),
+        _ => AppLocalization.Get("General_Perm_AudioMissing")
+    };
 
     public RemoteConnectionDisplayState AggregateRemoteState
     {

@@ -3692,11 +3692,7 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
             if (!started)
             {
                 ulong address = CurrentEventAddress;
-                string errorKey = VirtualAudioAuditor.PreferredDriver == VirtualAudioDriverPreference.SteamStreamingMicrophone
-                    || VirtualAudioAuditor.GetActiveBackend() == VirtualAudioBackend.SteamStreamingMicrophone
-                    ? "Platform_Audio_SteamNotReady"
-                    : "Platform_Audio_CableNotReady";
-                _voiceNotifications.Enqueue(() => AudioOutputFailed?.Invoke(address, AppLocalization.Get(errorKey)));
+                _voiceNotifications.Enqueue(() => AudioOutputFailed?.Invoke(address, AppLocalization.Get("Platform_Audio_CableNotReady")));
             }
             return started;
         }

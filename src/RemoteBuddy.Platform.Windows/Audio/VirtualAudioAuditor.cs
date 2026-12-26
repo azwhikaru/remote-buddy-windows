@@ -8,7 +8,6 @@ using NAudio.CoreAudioApi.Interfaces;
 using NAudio.Wave;
 using RemoteBuddy.Core.Diagnostics;
 using RemoteBuddy.Core.Localization;
-using RemoteBuddy.Core.Models;
 
 namespace RemoteBuddy.Platform.Windows.Audio;
 
@@ -31,15 +30,12 @@ public enum CableOutputReadiness
 
 public static class VirtualAudioAuditor
 {
-    internal const string VbCableAdapterName = "VB-Audio Virtual Cable";
-    internal const string SteamMicrophoneAdapterName = "Steam Streaming Microphone";
     private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(5);
     private static readonly object _auditLock = new();
     private static readonly object _notificationLock = new();
     private static readonly object _resolutionLock = new();
     private static readonly PropertyKey ContainerIdKey = new(new Guid("8C7ED206-3F8A-4827-B3AB-AE9E1FAEFC6C"), 2);
     private static int _endpointVersion;
-    private static int _preferredDriver = (int)VirtualAudioDriverPreference.Auto;
     private static bool _prewarmEnabled;
     private static Task<EndpointResolution>? _resolving;
     // Only the resolver uses the metadata. Notifications queue property invalidations separately.
@@ -50,23 +46,10 @@ public static class VirtualAudioAuditor
     private static AuditSnapshot? _lastAudit;
 
     private sealed record EndpointMetadata(string AdapterName, string FriendlyName, Guid? ContainerId);
-    private sealed record EndpointResolution(
-        int Version,
-        VirtualAudioDriverPreference Preference,
-        VirtualAudioBackend Backend,
-        CableEndpoint? Input,
-        CableEndpoint? Output,
-        DriverReadinessStatus UnavailableStatus,
-        DateTime ResolvedAt,
-        VirtualAudioBackend FallbackBackend = VirtualAudioBackend.None,
-        CableEndpoint? FallbackInput = null,
-        CableEndpoint? FallbackOutput = null);
-    private sealed record AuditSnapshot(
-        EndpointResolution Resolution,
-        DriverReadinessStatus Status,
-        CableOutputReadiness Output,
-        VirtualAudioBackend Backend,
-        DateTime AuditedAt);
+    private sealed record EndpointResolution(int Version, CableEndpoint? Input, CableEndpoint? Output,
+        DriverReadinessStatus UnavailableStatus, DateTime ResolvedAt);
+    private sealed record AuditSnapshot(EndpointResolution Resolution, DriverReadinessStatus Status,
+        CableOutputReadiness Output, DateTime AuditedAt);
 
     internal readonly record struct CableEndpoint(
         string Id, string AdapterName, Guid? ContainerId, DeviceState State, string FriendlyName = "");
@@ -75,47 +58,9 @@ public static class VirtualAudioAuditor
 
     public static DriverReadinessStatus? StatusOverride { get; set; }
     public static CableOutputReadiness? CableOutputOverride { get; set; }
-    public static VirtualAudioBackend? ActiveBackendOverride { get; set; }
-    public static VirtualAudioDriverPreference PreferredDriver
-    {
-        get => (VirtualAudioDriverPreference)Volatile.Read(ref _preferredDriver);
-        set
-        {
-            if (!Enum.IsDefined(value)) value = VirtualAudioDriverPreference.Auto;
-            int next = (int)value;
-            if (Interlocked.Exchange(ref _preferredDriver, next) == next) return;
-            lock (_resolutionLock)
-            {
-                Volatile.Write(ref _resolved, null);
-                Volatile.Write(ref _lastAudit, null);
-            }
-            InvalidateEndpoints();
-        }
-    }
     public static bool IsCableOutputActive => GetCableOutputStatus() == CableOutputReadiness.Active;
     public static bool IsCableOutputDisabled => GetCableOutputStatus() == CableOutputReadiness.Disabled;
     public static bool IsCableOutputMissing => GetCableOutputStatus() == CableOutputReadiness.Missing;
-
-    internal static VirtualAudioBackend IdentifyBackend(string adapterName)
-    {
-        if (adapterName.Equals(VbCableAdapterName, StringComparison.OrdinalIgnoreCase))
-            return VirtualAudioBackend.VbCable;
-        if (adapterName.Equals(SteamMicrophoneAdapterName, StringComparison.OrdinalIgnoreCase))
-            return VirtualAudioBackend.SteamStreamingMicrophone;
-        return VirtualAudioBackend.None;
-    }
-
-    internal static string GetBackendDisplayName(VirtualAudioBackend backend) => backend switch
-    {
-        VirtualAudioBackend.VbCable => "VB-CABLE",
-        VirtualAudioBackend.SteamStreamingMicrophone => SteamMicrophoneAdapterName,
-        _ => "Virtual Audio"
-    };
-
-    public static VirtualAudioBackend GetActiveBackend() =>
-        ActiveBackendOverride ?? (StatusOverride is { } status
-            ? GetOverrideBackend(status)
-            : Volatile.Read(ref _lastAudit)?.Backend ?? Volatile.Read(ref _resolved)?.Backend ?? VirtualAudioBackend.None);
 
     public static CableOutputReadiness GetCableOutputStatus() =>
         CableOutputOverride ?? (StatusOverride is { } status
@@ -124,14 +69,6 @@ public static class VirtualAudioAuditor
 
     private static CableOutputReadiness GetOverrideOutput(DriverReadinessStatus status) =>
         status == DriverReadinessStatus.Ready ? CableOutputReadiness.Active : CableOutputReadiness.Unknown;
-
-    private static VirtualAudioBackend GetOverrideBackend(DriverReadinessStatus status)
-    {
-        if (ActiveBackendOverride is { } overridden) return overridden;
-        if (PreferredDriver == VirtualAudioDriverPreference.SteamStreamingMicrophone)
-            return VirtualAudioBackend.SteamStreamingMicrophone;
-        return status == DriverReadinessStatus.Ready ? VirtualAudioBackend.VbCable : VirtualAudioBackend.None;
-    }
 
     private sealed class EndpointNotificationClient : IMMNotificationClient
     {
@@ -229,7 +166,6 @@ public static class VirtualAudioAuditor
 
     private static bool IsCurrent(EndpointResolution? resolved) =>
         resolved != null && resolved.Version == Volatile.Read(ref _endpointVersion) &&
-        resolved.Preference == PreferredDriver &&
         ((resolved.Input != null && resolved.Output is { State: DeviceState.Active }) ||
             DateTime.UtcNow - resolved.ResolvedAt < CacheTtl);
 
@@ -239,20 +175,18 @@ public static class VirtualAudioAuditor
         while (true)
         {
             int version;
-            VirtualAudioDriverPreference preference;
             lock (_resolutionLock)
             {
                 version = _endpointVersion;
-                preference = PreferredDriver;
                 if (_clearEndpointProperties) EndpointProperties.Clear();
                 foreach (string id in ChangedEndpointProperties) EndpointProperties.Remove(id);
                 _clearEndpointProperties = false;
                 ChangedEndpointProperties.Clear();
             }
-            var resolved = ScanEndpoints(version, preference);
+            var resolved = ScanEndpoints(version);
             lock (_resolutionLock)
             {
-                if (_prewarmEnabled && (version != _endpointVersion || preference != PreferredDriver)) continue;
+                if (_prewarmEnabled && version != _endpointVersion) continue;
                 Volatile.Write(ref _resolved, resolved);
                 _resolving = null;
                 return resolved;
@@ -260,7 +194,7 @@ public static class VirtualAudioAuditor
         }
     }
 
-    private static EndpointResolution ScanEndpoints(int version, VirtualAudioDriverPreference preference)
+    private static EndpointResolution ScanEndpoints(int version)
     {
         try
         {
@@ -270,23 +204,19 @@ public static class VirtualAudioAuditor
             var outputs = ReadCableEndpoints(enumerator, DataFlow.Capture, enumeratedIds);
             foreach (string id in EndpointProperties.Keys.Where(id => !enumeratedIds.Contains(id)).ToArray())
                 EndpointProperties.Remove(id);
-            var selection = SelectPreferredEndpointsWithFallback(inputs, outputs, preference);
-            return new EndpointResolution(
-                version,
-                preference,
-                selection.Backend,
-                selection.Input,
-                selection.Output,
-                selection.UnavailableStatus,
-                DateTime.UtcNow,
-                selection.FallbackBackend,
-                selection.FallbackInput,
-                selection.FallbackOutput);
+            var pair = SelectCableEndpoints(inputs, outputs);
+            var renderCandidates = GetCableRenderCandidates(inputs);
+            var unavailable = renderCandidates.Any(device => device.State == DeviceState.Disabled)
+                ? DriverReadinessStatus.Disabled
+                : renderCandidates.Any(device => device.State is DeviceState.NotPresent or DeviceState.Unplugged)
+                    ? DriverReadinessStatus.RebootRequired
+                    : DriverReadinessStatus.NotInstalled;
+            return new EndpointResolution(version, pair.Input, pair.Output, unavailable, DateTime.UtcNow);
         }
         catch (Exception ex)
         {
-            AppLogger.Warn($"Virtual audio endpoint resolution failed (preference={preference}): {ex.Message}", "VirtualAudioAuditor");
-            return new EndpointResolution(version, preference, VirtualAudioBackend.None, null, null, DriverReadinessStatus.InitializationFailed, DateTime.UtcNow);
+            AppLogger.Warn($"VB-CABLE endpoint resolution failed: {ex.Message}", "VirtualAudioAuditor");
+            return new EndpointResolution(version, null, null, DriverReadinessStatus.InitializationFailed, DateTime.UtcNow);
         }
     }
 
@@ -301,56 +231,9 @@ public static class VirtualAudioAuditor
                 return previous.Status;
 
             var resolution = ResolveEndpointsAsync().GetAwaiter().GetResult();
-            var status = RunAudit(resolution, out var output, out var activeBackend, out var effectiveResolution);
-            if (!ReferenceEquals(effectiveResolution, resolution))
-            {
-                lock (_resolutionLock)
-                {
-                    if (_resolved == resolution)
-                        Volatile.Write(ref _resolved, effectiveResolution);
-                }
-            }
-            Volatile.Write(ref _lastAudit, new AuditSnapshot(effectiveResolution, status, output, activeBackend, DateTime.UtcNow));
+            var status = RunAudit(resolution, out var output);
+            Volatile.Write(ref _lastAudit, new AuditSnapshot(resolution, status, output, DateTime.UtcNow));
             return status;
-        }
-    }
-
-    public static DriverReadinessStatus AuditBackendDevice(VirtualAudioBackend backend)
-    {
-        if (StatusOverride is { } overridden) return overridden;
-        if (backend == VirtualAudioBackend.None) return DriverReadinessStatus.NotInstalled;
-
-        lock (_auditLock)
-        {
-            try
-            {
-                using var enumerator = new MMDeviceEnumerator();
-                var inputs = ReadEndpointsUncached(enumerator, DataFlow.Render, backend);
-                var outputs = ReadEndpointsUncached(enumerator, DataFlow.Capture, backend);
-                var pair = SelectBackendPair(backend, inputs, outputs);
-                var unavailable = ComputeBackendUnavailableStatus(backend, inputs);
-                if (pair.Input is not { } input)
-                {
-                    AppLogger.Warn($"{GetBackendDisplayName(backend)} backend audit result: {unavailable} (active render endpoint not found)", "VirtualAudioAuditor");
-                    return unavailable;
-                }
-
-                var outputStatus = pair.Output?.State switch
-                {
-                    DeviceState.Active => CableOutputReadiness.Active,
-                    DeviceState.Disabled => CableOutputReadiness.Disabled,
-                    _ => CableOutputReadiness.Missing
-                };
-
-                WaveFormat? mixFormat = null;
-                using var device = enumerator.GetDevice(input.Id);
-                return TestCableInput(backend, device, outputStatus, ref mixFormat);
-            }
-            catch (Exception ex)
-            {
-                AppLogger.Warn($"{GetBackendDisplayName(backend)} backend audit failed (HResult=0x{ex.HResult:X8}): {ex.Message}", "VirtualAudioAuditor");
-                return DriverReadinessStatus.InitializationFailed;
-            }
         }
     }
 
@@ -363,26 +246,18 @@ public static class VirtualAudioAuditor
             : AuditCableInputDevice();
     }
 
-    public static bool TryGetCachedStatus(out DriverReadinessStatus status, out CableOutputReadiness cableOutput) =>
-        TryGetCachedStatus(out status, out cableOutput, out _);
-
-    public static bool TryGetCachedStatus(
-        out DriverReadinessStatus status,
-        out CableOutputReadiness cableOutput,
-        out VirtualAudioBackend backend)
+    public static bool TryGetCachedStatus(out DriverReadinessStatus status, out CableOutputReadiness cableOutput)
     {
         if (StatusOverride is { } overridden)
         {
             status = overridden;
             cableOutput = CableOutputOverride ?? GetOverrideOutput(overridden);
-            backend = GetOverrideBackend(overridden);
             return true;
         }
 
         var snapshot = Volatile.Read(ref _lastAudit);
         status = snapshot?.Status ?? DriverReadinessStatus.NotInstalled;
         cableOutput = CableOutputOverride ?? snapshot?.Output ?? CableOutputReadiness.Unknown;
-        backend = ActiveBackendOverride ?? snapshot?.Backend ?? VirtualAudioBackend.None;
         return snapshot != null;
     }
 
@@ -390,89 +265,39 @@ public static class VirtualAudioAuditor
         ? "unknown"
         : $"{mixFormat.SampleRate}Hz {mixFormat.BitsPerSample}-bit {mixFormat.Channels}ch {mixFormat.Encoding}";
 
-    private static CableOutputReadiness MapOutputState(CableEndpoint? input, CableEndpoint? output) =>
-        input == null ? CableOutputReadiness.Unknown : output?.State switch
+    private static DriverReadinessStatus RunAudit(EndpointResolution resolution, out CableOutputReadiness outputStatus)
+    {
+        outputStatus = resolution.Input == null ? CableOutputReadiness.Unknown : resolution.Output?.State switch
         {
             DeviceState.Active => CableOutputReadiness.Active,
             DeviceState.Disabled => CableOutputReadiness.Disabled,
             _ => CableOutputReadiness.Missing
         };
-
-    private static DriverReadinessStatus RunAudit(
-        EndpointResolution resolution,
-        out CableOutputReadiness outputStatus,
-        out VirtualAudioBackend activeBackend,
-        out EndpointResolution effectiveResolution)
-    {
-        effectiveResolution = resolution;
-        activeBackend = resolution.Backend;
-        outputStatus = MapOutputState(resolution.Input, resolution.Output);
         if (resolution.Input is not { } input)
         {
-            AppLogger.Warn($"Virtual audio audit result: {resolution.UnavailableStatus} (preference={resolution.Preference}, active render endpoint not found)", "VirtualAudioAuditor");
+            AppLogger.Warn($"VB-CABLE audit result: {resolution.UnavailableStatus} (active render endpoint not found)", "VirtualAudioAuditor");
             return resolution.UnavailableStatus;
         }
 
         if (outputStatus != CableOutputReadiness.Active)
-            AppLogger.Warn($"{GetBackendDisplayName(activeBackend)} paired recording endpoint: {outputStatus}", "VirtualAudioAuditor");
+            AppLogger.Warn($"VB-CABLE paired recording endpoint: {outputStatus}", "VirtualAudioAuditor");
 
-        var primaryResult = AuditResolvedCandidate(activeBackend, input, outputStatus);
-        if (primaryResult == DriverReadinessStatus.Ready)
-            return DriverReadinessStatus.Ready;
-
-        if (resolution.Preference == VirtualAudioDriverPreference.Auto &&
-            resolution.FallbackBackend != VirtualAudioBackend.None &&
-            resolution.FallbackInput is { } fallbackInput)
-        {
-            var fallbackOutputStatus = MapOutputState(fallbackInput, resolution.FallbackOutput);
-            AppLogger.Warn($"{GetBackendDisplayName(activeBackend)} audit failed ({primaryResult}); trying fallback backend {GetBackendDisplayName(resolution.FallbackBackend)}", "VirtualAudioAuditor");
-            var fallbackResult = AuditResolvedCandidate(resolution.FallbackBackend, fallbackInput, fallbackOutputStatus);
-            if (fallbackResult == DriverReadinessStatus.Ready)
-            {
-                activeBackend = resolution.FallbackBackend;
-                outputStatus = fallbackOutputStatus;
-                effectiveResolution = resolution with
-                {
-                    Backend = resolution.FallbackBackend,
-                    Input = fallbackInput,
-                    Output = resolution.FallbackOutput,
-                    FallbackBackend = VirtualAudioBackend.None,
-                    FallbackInput = null,
-                    FallbackOutput = null
-                };
-                return DriverReadinessStatus.Ready;
-            }
-        }
-
-        return primaryResult;
-    }
-
-    private static DriverReadinessStatus AuditResolvedCandidate(
-        VirtualAudioBackend backend,
-        CableEndpoint input,
-        CableOutputReadiness outputStatus)
-    {
         WaveFormat? mixFormat = null;
         try
         {
             using var enumerator = new MMDeviceEnumerator();
-            using var renderDevice = enumerator.GetDevice(input.Id);
-            return TestCableInput(backend, renderDevice, outputStatus, ref mixFormat);
+            using var cableInput = enumerator.GetDevice(input.Id);
+            return TestCableInput(cableInput, outputStatus, ref mixFormat);
         }
         catch (Exception ex)
         {
-            AppLogger.Warn($"{GetBackendDisplayName(backend)} audit failed (HResult=0x{ex.HResult:X8}, MixFormat={DescribeMixFormat(mixFormat)}): {ex.Message}", "VirtualAudioAuditor");
+            AppLogger.Warn($"VB-CABLE audit failed (HResult=0x{ex.HResult:X8}, MixFormat={DescribeMixFormat(mixFormat)}): {ex.Message}", "VirtualAudioAuditor");
             return DriverReadinessStatus.InitializationFailed;
         }
     }
 
-    private static DriverReadinessStatus TestCableInput(
-        VirtualAudioBackend backend,
-        MMDevice cableInput,
-        CableOutputReadiness outputStatus,
-        ref WaveFormat? mixFormat)
+    private static DriverReadinessStatus TestCableInput(MMDevice cableInput, CableOutputReadiness outputStatus, ref WaveFormat? mixFormat)
     {
-        string backendName = GetBackendDisplayName(backend);
         try
         {
             using var client = cableInput.AudioClient;
@@ -481,16 +306,19 @@ public static class VirtualAudioAuditor
         catch { }
         if (mixFormat != null && (mixFormat.SampleRate != 16000 || mixFormat.Channels != 1 || mixFormat.BitsPerSample != 16))
         {
-            AppLogger.Debug($"{backendName} native MixFormat ({DescribeMixFormat(mixFormat)}) differs from 16kHz 16-bit Mono; relying on WASAPI shared-mode resampler", "VirtualAudioAuditor");
+            AppLogger.Debug($"VB-CABLE native MixFormat ({DescribeMixFormat(mixFormat)}) differs from 16kHz 16-bit Mono; relying on WASAPI shared-mode resampler", "VirtualAudioAuditor");
         }
 
         // Real WASAPI test open
         using var testOut = new WasapiOut(cableInput, AudioClientShareMode.Shared, useEventSync: true, latency: 20);
         IWaveProvider dummyProvider = new BufferedWaveProvider(new WaveFormat(16000, 16, 1));
         testOut.Init(dummyProvider);
-        AppLogger.Info($"{backendName} audit result: Ready (WASAPI test open succeeded, Endpoint={cableInput.FriendlyName}, Output={outputStatus}, MixFormat: {DescribeMixFormat(mixFormat)})", "VirtualAudioAuditor");
+        AppLogger.Info($"VB-CABLE audit result: Ready (WASAPI test open succeeded, CableOutput={outputStatus}, MixFormat: {DescribeMixFormat(mixFormat)})", "VirtualAudioAuditor");
         return DriverReadinessStatus.Ready;
     }
+
+    private static bool IsCableAdapter(string adapterName) =>
+        adapterName.Equals("VB-Audio Virtual Cable", StringComparison.OrdinalIgnoreCase);
 
     private static List<CableEndpoint> ReadCableEndpoints(MMDeviceEnumerator enumerator, DataFlow flow, HashSet<string> enumeratedIds)
     {
@@ -508,30 +336,8 @@ public static class VirtualAudioAuditor
                         metadata = ReadEndpointMetadata(device);
                         EndpointProperties[id] = metadata;
                     }
-                    if (IdentifyBackend(metadata.AdapterName) != VirtualAudioBackend.None)
+                    if (IsCableAdapter(metadata.AdapterName))
                         result.Add(new(id, metadata.AdapterName, metadata.ContainerId, device.State, metadata.FriendlyName));
-                }
-                catch (COMException) { }
-            }
-        }
-        return result;
-    }
-
-    private static List<CableEndpoint> ReadEndpointsUncached(
-        MMDeviceEnumerator enumerator,
-        DataFlow flow,
-        VirtualAudioBackend backend)
-    {
-        var result = new List<CableEndpoint>();
-        foreach (var device in enumerator.EnumerateAudioEndPoints(flow, DeviceState.All))
-        {
-            using (device)
-            {
-                try
-                {
-                    var metadata = ReadEndpointMetadata(device);
-                    if (IdentifyBackend(metadata.AdapterName) == backend)
-                        result.Add(new(device.ID, metadata.AdapterName, metadata.ContainerId, device.State, metadata.FriendlyName));
                 }
                 catch (COMException) { }
             }
@@ -542,8 +348,7 @@ public static class VirtualAudioAuditor
     private static EndpointMetadata ReadEndpointMetadata(MMDevice device)
     {
         string adapter = device.DeviceFriendlyName;
-        if (IdentifyBackend(adapter) == VirtualAudioBackend.None)
-            return new EndpointMetadata(adapter, string.Empty, null);
+        if (!IsCableAdapter(adapter)) return new EndpointMetadata(adapter, string.Empty, null);
 
         string friendlyName = device.FriendlyName;
         Guid? containerId = null;
@@ -565,17 +370,13 @@ public static class VirtualAudioAuditor
         endpoint.FriendlyName.Equals(name, StringComparison.OrdinalIgnoreCase) ||
         endpoint.FriendlyName.StartsWith(name + " (", StringComparison.OrdinalIgnoreCase);
 
-    private static CableEndpoint[] GetBackendRenderCandidates(VirtualAudioBackend backend, IReadOnlyList<CableEndpoint> renders)
+    private static CableEndpoint[] GetCableRenderCandidates(IReadOnlyList<CableEndpoint> renders)
     {
-        var scoped = renders.Where(endpoint => IdentifyBackend(endpoint.AdapterName) == backend);
-        if (backend != VirtualAudioBackend.VbCable)
-            return scoped.ToArray();
-
         // Pack 46 exposes a second render on the same adapter. Prefer a known
         // CABLE Input within its container, even if the auxiliary was renamed.
         // With no known primary, keep renamed candidates subject to the usual uniqueness checks.
-        return scoped
-            .Where(endpoint => !HasEndpointName(endpoint, "CABLE In 16ch"))
+        return renders
+            .Where(endpoint => IsCableAdapter(endpoint.AdapterName) && !HasEndpointName(endpoint, "CABLE In 16ch"))
             .GroupBy(endpoint => endpoint.ContainerId)
             .SelectMany(group => group.Key.HasValue && group.Any(endpoint => HasEndpointName(endpoint, "CABLE Input"))
                 ? group.Where(endpoint => HasEndpointName(endpoint, "CABLE Input"))
@@ -583,27 +384,11 @@ public static class VirtualAudioAuditor
             .ToArray();
     }
 
-    private static DriverReadinessStatus ComputeBackendUnavailableStatus(
-        VirtualAudioBackend backend,
-        IReadOnlyList<CableEndpoint> renders)
+    internal static (CableEndpoint? Input, CableEndpoint? Output) SelectCableEndpoints(
+        IReadOnlyList<CableEndpoint> renders, IReadOnlyList<CableEndpoint> captures)
     {
-        var renderCandidates = GetBackendRenderCandidates(backend, renders);
-        return renderCandidates.Any(device => device.State == DeviceState.Disabled)
-            ? DriverReadinessStatus.Disabled
-            : renderCandidates.Any(device => device.State is DeviceState.NotPresent or DeviceState.Unplugged)
-                ? DriverReadinessStatus.RebootRequired
-                : DriverReadinessStatus.NotInstalled;
-    }
-
-    private static (CableEndpoint? Input, CableEndpoint? Output) SelectBackendPair(
-        VirtualAudioBackend backend,
-        IReadOnlyList<CableEndpoint> renders,
-        IReadOnlyList<CableEndpoint> captures)
-    {
-        var allInputs = GetBackendRenderCandidates(backend, renders);
-        // Strictly scope capture endpoints to the same backend so devices sharing
-        // the root container GUID (00000000-0000-0000-ffff-ffffffffffff) never cross-pair.
-        var allOutputs = captures.Where(endpoint => IdentifyBackend(endpoint.AdapterName) == backend).ToArray();
+        var allInputs = GetCableRenderCandidates(renders);
+        var allOutputs = captures.Where(endpoint => IsCableAdapter(endpoint.AdapterName)).ToArray();
         var candidates = new List<(CableEndpoint Input, CableEndpoint? Output)>();
         foreach (var input in allInputs.Where(endpoint => endpoint.State == DeviceState.Active))
         {
@@ -632,131 +417,6 @@ public static class VirtualAudioAuditor
             .First();
     }
 
-    private static int GetUnavailablePriority(DriverReadinessStatus status) => status switch
-    {
-        DriverReadinessStatus.Disabled => 3,
-        DriverReadinessStatus.RebootRequired => 2,
-        DriverReadinessStatus.NotInstalled => 1,
-        _ => 0
-    };
-
-    private static (
-        VirtualAudioBackend Backend,
-        CableEndpoint? Input,
-        CableEndpoint? Output,
-        DriverReadinessStatus UnavailableStatus,
-        VirtualAudioBackend FallbackBackend,
-        CableEndpoint? FallbackInput,
-        CableEndpoint? FallbackOutput)
-        SelectPreferredEndpointsWithFallback(
-            IReadOnlyList<CableEndpoint> renders,
-            IReadOnlyList<CableEndpoint> captures,
-            VirtualAudioDriverPreference preference)
-    {
-        if (preference == VirtualAudioDriverPreference.VbCable)
-        {
-            var vb = SelectBackendPair(VirtualAudioBackend.VbCable, renders, captures);
-            var vbUnavailable = ComputeBackendUnavailableStatus(VirtualAudioBackend.VbCable, renders);
-            return (vb.Input != null ? VirtualAudioBackend.VbCable : VirtualAudioBackend.None, vb.Input, vb.Output, vbUnavailable, VirtualAudioBackend.None, null, null);
-        }
-
-        if (preference == VirtualAudioDriverPreference.SteamStreamingMicrophone)
-        {
-            var steam = SelectBackendPair(VirtualAudioBackend.SteamStreamingMicrophone, renders, captures);
-            var steamUnavailable = ComputeBackendUnavailableStatus(VirtualAudioBackend.SteamStreamingMicrophone, renders);
-            return (steam.Input != null ? VirtualAudioBackend.SteamStreamingMicrophone : VirtualAudioBackend.None, steam.Input, steam.Output, steamUnavailable, VirtualAudioBackend.None, null, null);
-        }
-
-        var vbPair = SelectBackendPair(VirtualAudioBackend.VbCable, renders, captures);
-        var steamPair = SelectBackendPair(VirtualAudioBackend.SteamStreamingMicrophone, renders, captures);
-        bool vbComplete = vbPair.Input != null && vbPair.Output is { State: DeviceState.Active };
-        bool steamComplete = steamPair.Input != null && steamPair.Output is { State: DeviceState.Active };
-
-        if (vbComplete)
-        {
-            return (
-                VirtualAudioBackend.VbCable,
-                vbPair.Input,
-                vbPair.Output,
-                DriverReadinessStatus.NotInstalled,
-                steamPair.Input != null ? VirtualAudioBackend.SteamStreamingMicrophone : VirtualAudioBackend.None,
-                steamPair.Input,
-                steamPair.Output);
-        }
-
-        if (steamComplete)
-        {
-            return (
-                VirtualAudioBackend.SteamStreamingMicrophone,
-                steamPair.Input,
-                steamPair.Output,
-                DriverReadinessStatus.NotInstalled,
-                vbPair.Input != null ? VirtualAudioBackend.VbCable : VirtualAudioBackend.None,
-                vbPair.Input,
-                vbPair.Output);
-        }
-
-        if (vbPair.Input != null)
-        {
-            return (
-                VirtualAudioBackend.VbCable,
-                vbPair.Input,
-                vbPair.Output,
-                DriverReadinessStatus.NotInstalled,
-                steamPair.Input != null ? VirtualAudioBackend.SteamStreamingMicrophone : VirtualAudioBackend.None,
-                steamPair.Input,
-                steamPair.Output);
-        }
-
-        if (steamPair.Input != null)
-        {
-            return (
-                VirtualAudioBackend.SteamStreamingMicrophone,
-                steamPair.Input,
-                steamPair.Output,
-                DriverReadinessStatus.NotInstalled,
-                VirtualAudioBackend.None,
-                null,
-                null);
-        }
-
-        var vbUnavail = ComputeBackendUnavailableStatus(VirtualAudioBackend.VbCable, renders);
-        var steamUnavail = ComputeBackendUnavailableStatus(VirtualAudioBackend.SteamStreamingMicrophone, renders);
-        if (GetUnavailablePriority(steamUnavail) > GetUnavailablePriority(vbUnavail))
-        {
-            return (VirtualAudioBackend.SteamStreamingMicrophone, null, null, steamUnavail, VirtualAudioBackend.None, null, null);
-        }
-        return (
-            vbUnavail == DriverReadinessStatus.NotInstalled ? VirtualAudioBackend.None : VirtualAudioBackend.VbCable,
-            null,
-            null,
-            vbUnavail,
-            VirtualAudioBackend.None,
-            null,
-            null);
-    }
-
-    internal static (
-        VirtualAudioBackend Backend,
-        CableEndpoint? Input,
-        CableEndpoint? Output,
-        DriverReadinessStatus UnavailableStatus)
-        SelectPreferredEndpoints(
-            IReadOnlyList<CableEndpoint> renders,
-            IReadOnlyList<CableEndpoint> captures,
-            VirtualAudioDriverPreference preference)
-    {
-        var result = SelectPreferredEndpointsWithFallback(renders, captures, preference);
-        return (result.Backend, result.Input, result.Output, result.UnavailableStatus);
-    }
-
-    internal static (CableEndpoint? Input, CableEndpoint? Output) SelectCableEndpoints(
-        IReadOnlyList<CableEndpoint> renders, IReadOnlyList<CableEndpoint> captures)
-    {
-        var selected = SelectPreferredEndpoints(renders, captures, VirtualAudioDriverPreference.Auto);
-        return (selected.Input, selected.Output);
-    }
-
     internal static (MMDevice? Input, MMDevice? Output) GetActiveCableEndpoints()
     {
         var resolution = ResolveEndpointsAsync().GetAwaiter().GetResult();
@@ -776,7 +436,7 @@ public static class VirtualAudioAuditor
         }
         catch (Exception ex)
         {
-            AppLogger.Debug($"Could not open virtual audio endpoint pair ({GetBackendDisplayName(resolution.Backend)}): {ex.Message}", "VirtualAudioAuditor");
+            AppLogger.Debug($"Could not open the VB-CABLE endpoint pair: {ex.Message}", "VirtualAudioAuditor");
         }
 
         output?.Dispose();
@@ -935,7 +595,7 @@ public sealed class WasapiAudioPlayer : IDisposable
             device ??= ResolveDeviceForTest();
             if (device == null)
             {
-                AppLogger.Warn($"WasapiAudioPlayer.Start failed: active virtual audio playback and recording pair not found (preference={VirtualAudioAuditor.PreferredDriver})", "WasapiAudioPlayer");
+                AppLogger.Warn("WasapiAudioPlayer.Start failed: active VB-CABLE playback and recording pair not found", "WasapiAudioPlayer");
                 CleanupStreamLocked();
                 return false;
             }
@@ -974,7 +634,7 @@ public sealed class WasapiAudioPlayer : IDisposable
                 _waveProvider = waveProvider;
                 _preRollProvider = preRollProvider;
                 _muteGuard = new Timer(_ => CheckPlaybackSessionMute(wasapiOut, device), null, 0, 50);
-                AppLogger.Info($"WasapiAudioPlayer started playback to {device.FriendlyName} (Source: 16kHz 16-bit Mono, Native: {VirtualAudioAuditor.DescribeMixFormat(mixFormat)})", "WasapiAudioPlayer");
+                AppLogger.Info($"WasapiAudioPlayer started playback to CABLE Input (Source: 16kHz 16-bit Mono, Native: {VirtualAudioAuditor.DescribeMixFormat(mixFormat)})", "WasapiAudioPlayer");
                 return true;
             }
             catch (Exception ex)
@@ -1005,7 +665,7 @@ public sealed class WasapiAudioPlayer : IDisposable
                 if (!_reportedSessionUnmute)
                 {
                     _reportedSessionUnmute = true;
-                    AppLogger.Info($"Unmuted Remote Buddy's {device.FriendlyName} playback session", "WasapiAudioPlayer");
+                    AppLogger.Info("Unmuted Remote Buddy's CABLE Input playback session", "WasapiAudioPlayer");
                 }
             }
             catch (Exception ex)
@@ -1013,7 +673,7 @@ public sealed class WasapiAudioPlayer : IDisposable
                 if (!_reportedMuteGuardFailure)
                 {
                     _reportedMuteGuardFailure = true;
-                    AppLogger.Debug($"{device.FriendlyName} session mute check failed (HResult=0x{ex.HResult:X8}): {ex.Message}", "WasapiAudioPlayer");
+                    AppLogger.Debug($"CABLE Input session mute check failed (HResult=0x{ex.HResult:X8}): {ex.Message}", "WasapiAudioPlayer");
                 }
             }
         }
